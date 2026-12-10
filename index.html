@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Maqueta 3D · Ciudad de Datos de Santa Marta</title>
+<style>
+  :root { font-family: Inter, system-ui, sans-serif; }
+  * { margin: 0; box-sizing: border-box; }
+  body {
+    background: linear-gradient(#0e1a26, #1c2b3a);
+    color: #fff;
+    min-height: 100vh;
+    display: flex; flex-direction: column;
+  }
+  header { padding: 20px 24px 8px; }
+  h1 { font-size: 22px; letter-spacing: -0.02em; }
+  header p { font-size: 13px; color: rgba(255,255,255,.6); margin-top: 4px; }
+  #stage { flex: 1; position: relative; min-height: 65vh; }
+  #stage canvas { display: block; }
+  #card {
+    position: absolute; bottom: 16px; left: 16px; width: 280px;
+    background: rgba(255,255,255,.96); color: #0f172a;
+    border-radius: 14px; padding: 16px; box-shadow: 0 10px 30px rgba(0,0,0,.4);
+    display: none;
+  }
+  #card .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: #64748b; }
+  #card .nombre { font-size: 18px; font-weight: 700; }
+  #card .precio { font-size: 24px; font-weight: 800; color: #b8642e; margin-top: 6px; }
+  #card .precio small { font-size: 13px; font-weight: 400; color: #64748b; }
+  #card .avisos { font-size: 13px; color: #475569; margin-top: 2px; }
+  #card .bar { height: 8px; border-radius: 99px; background: #e2e8f0; margin-top: 10px; overflow: hidden; }
+  #card .bar > div { height: 100%; border-radius: 99px;
+    background: linear-gradient(90deg,#2e8b9a,#ebad42,#d14233); }
+  #card .rango { display: flex; justify-content: space-between; font-size: 10px; color: #94a3b8; margin-top: 4px; }
+  #card button { margin-top: 10px; font-size: 12px; color: #64748b; background: none; border: none; cursor: pointer; text-decoration: underline; }
+  #tooltip {
+    position: absolute; pointer-events: none; display: none;
+    background: rgba(15,23,42,.92); color: #fff; font-size: 12px;
+    padding: 6px 10px; border-radius: 8px; white-space: nowrap;
+  }
+  footer {
+    padding: 12px 24px; font-size: 12px; color: rgba(255,255,255,.5);
+    border-top: 1px solid rgba(255,255,255,.1);
+    display: flex; flex-wrap: wrap; gap: 6px 24px;
+  }
+  #loader { position: absolute; inset: 0; display: grid; place-items: center; color: rgba(255,255,255,.6); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Maqueta 3D · Ciudad de Datos de Santa Marta</h1>
+  <p>Altura = precio mediano de venta por m² (casa, COP). Color: turquesa (accesible) → coral (premium). Gira con el mouse y haz clic en un bloque.</p>
+</header>
+<div id="stage">
+  <div id="loader">Cargando Three.js…</div>
+  <div id="card">
+    <div class="lbl">Barrio</div>
+    <div class="nombre" id="c-nombre"></div>
+    <div class="precio" id="c-precio"></div>
+    <div class="avisos" id="c-avisos"></div>
+    <div class="bar"><div id="c-bar"></div></div>
+    <div class="rango"><span>Taganga $1.75M</span><span>Don Jaca $6.15M</span></div>
+    <button onclick="cerrar()">Cerrar</button>
+  </div>
+  <div id="tooltip"></div>
+</div>
+<footer>
+  <span>Mediana ciudad: $3.375.000 COP/m²</span>
+  <span>Más caro: Don Jaca ($6.15M) · Más accesible: Taganga ($1.75M)</span>
+  <span>1.887 avisos · Rango 25-75%: $2.46M – $4.35M</span>
+</footer>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+// Datos reales del dataset: barrio, precio mediano venta m2 (COP), avisos
+const DATOS = [
+  ["Taganga", 1750000, 19],
+  ["Pescaito", 1952000, 10],
+  ["San Francisco", 2245000, 16],
+  ["Puerto Mosquito", 2500000, 15],
+  ["Olivo", 2565000, 10],
+  ["El Jardin", 2692000, 88],
+  ["Los Alcazares", 2764000, 21],
+  ["La Paz", 2778000, 21],
+  ["La Esperanza", 2855000, 16],
+  ["Bonda", 2878000, 14],
+  ["Santa Catalina", 3209000, 13],
+  ["Gaira", 3252000, 30],
+  ["El Prado", 3495000, 20],
+  ["Galicia", 3500000, 21],
+  ["Vista Hermosa", 3730000, 20],
+  ["Rodadero", 3981000, 95],
+  ["Centro", 4113000, 75],
+  ["Bello Sol", 4153000, 16],
+  ["Rodadero Reservado", 4212000, 32],
+  ["Playa Salguero", 4511000, 9],
+  ["Bello Horizonte", 4762000, 45],
+  ["Pozos Colorados", 5091000, 41],
+  ["Don Jaca", 6154000, 9],
+];
+const MIN = 1750000, MAX = 6154000;
+
+function colorPorPrecio(p) {
+  const t = (p - MIN) / (MAX - MIN);
+  const stops = [[0,[.18,.55,.62]],[.5,[.92,.68,.26]],[1,[.82,.26,.2]]];
+  const [a,b] = t <= .5 ? [stops[0],stops[1]] : [stops[1],stops[2]];
+  const l = t <= .5 ? t*2 : (t-.5)*2;
+  return new THREE.Color(a[1][0]+(b[1][0]-a[1][0])*l, a[1][1]+(b[1][1]-a[1][1])*l, a[1][2]+(b[1][2]-a[1][2])*l);
+}
+
+const stage = document.getElementById("stage");
+const scene = new THREE.Scene();
+scene.background = new THREE.Color("#0e1a26");
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
+camera.position.set(0, 16, 22);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+stage.appendChild(renderer.domElement);
+document.getElementById("loader").style.display = "none";
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI / 2.05;
+controls.minDistance = 8;
+controls.maxDistance = 55;
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+const sol = new THREE.DirectionalLight(0xffffff, 1.2);
+sol.position.set(10, 18, 8);
+sol.castShadow = true;
+scene.add(sol);
+const calido = new THREE.PointLight(0xffb36b, 0.5);
+calido.position.set(-12, 10, -8);
+scene.add(calido);
+
+const piso = new THREE.Mesh(
+  new THREE.PlaneGeometry(46, 32),
+  new THREE.MeshStandardMaterial({ color: "#152535", roughness: .9 })
+);
+piso.rotation.x = -Math.PI / 2;
+piso.position.y = -0.05;
+piso.receiveShadow = true;
+scene.add(piso);
+
+// Etiquetas de texto con canvas 2D
+function etiqueta(texto, color) {
+  const c = document.createElement("canvas");
+  c.width = 256; c.height = 64;
+  const g = c.getContext("2d");
+  g.font = "600 34px Inter, sans-serif";
+  g.textAlign = "center";
+  g.fillStyle = color;
+  g.fillText(texto, 128, 44);
+  const tex = new THREE.CanvasTexture(c);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  sp.scale.set(2.6, 0.65, 1);
+  return sp;
+}
+
+const raycaster = new THREE.Raycaster();
+const puntero = new THREE.Vector2();
+const bloques = [];
+const COLS = 8, SP = 2.4;
+
+DATOS.forEach(([nombre, precio, avisos], i) => {
+  const h = Math.max(0.4, ((precio - MIN) / (MAX - MIN)) * 8);
+  const color = colorPorPrecio(precio);
+  const geo = new THREE.BoxGeometry(1.6, h, 1.6);
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: .55, metalness: .15 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(
+    (i % COLS) * SP - (COLS - 1) * SP / 2,
+    h / 2,
+    Math.floor(i / COLS) * SP - (Math.ceil(DATOS.length / COLS) - 1) * SP / 2
+  );
+  mesh.castShadow = true;
+  mesh.userData = { nombre, precio, avisos, color };
+  scene.add(mesh);
+  bloques.push(mesh);
+
+  const et = etiqueta(nombre, "rgba(255,255,255,.75)");
+  et.position.set(mesh.position.x, h + 0.6, mesh.position.z);
+  scene.add(et);
+});
+
+const tooltip = document.getElementById("tooltip");
+const card = document.getElementById("card");
+let seleccionado = null;
+
+function resize() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+}
+addEventListener("resize", resize);
+resize();
+
+renderer.domElement.addEventListener("pointermove", (e) => {
+  const r = renderer.domElement.getBoundingClientRect();
+  puntero.x = ((e.clientX - r.left) / r.width) * 2 - 1;
+  puntero.y = -((e.clientY - r.top) / r.height) * 2 + 1;
+  raycaster.setFromCamera(puntero, camera);
+  const hit = raycaster.intersectObjects(bloques)[0];
+  tooltip.style.display = hit ? "block" : "none";
+  if (hit) {
+    tooltip.style.left = (e.clientX - r.left + 14) + "px";
+    tooltip.style.top = (e.clientY - r.top + 14) + "px";
+    tooltip.textContent = `${hit.object.userData.nombre} · $${(hit.object.userData.precio/1e6).toFixed(2)}M COP/m²`;
+    renderer.domElement.style.cursor = "pointer";
+  } else renderer.domElement.style.cursor = "grab";
+});
+
+window.cerrar = () => { card.style.display = "none"; seleccionado = null; };
+
+renderer.domElement.addEventListener("click", () => {
+  raycaster.setFromCamera(puntero, camera);
+  const hit = raycaster.intersectObjects(bloques)[0];
+  if (!hit) return;
+  if (seleccionado) seleccionado.material.emissive.setHex(0x000000);
+  seleccionado = hit.object;
+  seleccionado.material.emissive.copy(seleccionado.userData.color);
+  seleccionado.material.emissiveIntensity = 0.5;
+  const { nombre, precio, avisos } = seleccionado.userData;
+  document.getElementById("c-nombre").textContent = nombre;
+  document.getElementById("c-precio").innerHTML =
+    `$${(precio/1e6).toFixed(2)}M <small>COP/m²</small>`;
+  document.getElementById("c-avisos").textContent = `${avisos} avisos de venta activos`;
+  document.getElementById("c-bar").style.width =
+    `${((precio - MIN) / (MAX - MIN)) * 100}%`;
+  card.style.display = "block";
+});
+
+function animar() {
+  requestAnimationFrame(animar);
+  controls.update();
+  renderer.render(scene, camera);
+}
+animar();
+</script>
+</body>
+</html>
